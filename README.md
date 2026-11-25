@@ -1,4 +1,4 @@
-# CareerCompass — Career & Education Advisor
+# CareerCompass - Career & Education Advisor
 
 An AI agent that turns a student's interests and background into a **multi-step roadmap — courses → skills → career** — grounded in the **O\*NET 31.0** occupational database, with a supervised career-matching model and a set of Groq-powered agents around it.
 
@@ -17,7 +17,7 @@ An AI agent that turns a student's interests and background into a **multi-step 
 | **Practice** | Academic subjects (DSA, OS, DBMS, CN, OOP, ML, maths) and placement sections (quant, logical, verbal, code output). Timed MCQs, instant server-side grading, explanations. Shared question bank grown by a Question Setter agent. |
 | **Interviews** | Choose role, company, difficulty and type. Adaptive interviewer (follow-up / next / close), voice answers via Whisper, panel report with dimension scores and stronger-answer outlines. |
 | **Mentor** | Streaming chat for career + academic questions. Plans which tools to use (O\*NET facts, career search, your matches, progress, roadmap) before answering. |
-| **Samples** | `/samples` — three public roadmaps generated end-to-end by the live agent, each with its trace. |
+
 
 ## Architecture
 
