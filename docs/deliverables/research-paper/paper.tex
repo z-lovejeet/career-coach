@@ -1,0 +1,481 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{newtxtext,newtxmath}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,fit,backgrounds,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\definecolor{teal}{HTML}{0D5C4D}
+\definecolor{tealsoft}{HTML}{E2EFE9}
+\definecolor{amber}{HTML}{B4580F}
+\definecolor{ambersoft}{HTML}{F8ECDF}
+\definecolor{greysoft}{HTML}{F1F2F1}
+\definecolor{ink}{HTML}{191D1B}
+
+\tikzset{
+  >={Stealth[length=1.6mm]},
+  box/.style={draw=ink!55, rounded corners=1.2pt, fill=white, align=center, font=\scriptsize, inner sep=2.2pt, minimum height=6.5mm},
+  llm/.style={box, fill=ambersoft, draw=amber!70},
+  ml/.style={box, fill=tealsoft, draw=teal!70},
+  code/.style={box, fill=greysoft},
+  dec/.style={diamond, aspect=2.1, draw=ink!55, fill=white, align=center, font=\scriptsize, inner sep=0.6pt},
+  term/.style={rounded rectangle, draw=ink!55, fill=tealsoft, font=\scriptsize, inner sep=2.5pt, minimum height=5.5mm, align=center},
+  arr/.style={->, draw=ink!75, line width=0.5pt},
+  grp/.style={draw=ink!35, dashed, rounded corners=2pt, inner sep=3pt},
+  lbl/.style={font=\tiny\bfseries, text=ink!70},
+}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{CareerCompass: Hybrid Supervised Learning and Agentic AI for Personalized Career Roadmaps Grounded in O*NET}
+
+\author{
+\IEEEauthorblockN{Lovejeet Singh}
+\IEEEauthorblockA{\textit{School of CSE}\\
+\textit{Lovely Professional University}\\
+Phagwara, Punjab, India\\
+Reg. No. 12521613}
+\and
+\IEEEauthorblockN{Mohammad Asim}
+\IEEEauthorblockA{\textit{School of CSE}\\
+\textit{Lovely Professional University}\\
+Phagwara, Punjab, India\\
+Reg. No. 12518421}
+\and
+\IEEEauthorblockN{Reshu Kumar}
+\IEEEauthorblockA{\textit{School of CSE}\\
+\textit{Lovely Professional University}\\
+Phagwara, Punjab, India\\
+Reg. No. 12508208}
+}
+
+\maketitle
+
+\begin{abstract}
+Students rarely have access to personalized, evidence-based guidance that connects their current background to a concrete career plan; generic advice and single-answer chatbots do not tell a student which courses to take, in what order, or why. This paper presents CareerCompass, a deployed web system that combines supervised learning with an agentic large-language-model (LLM) pipeline to produce multi-step roadmaps from courses to skills to a career. Every one of 910 occupations in the O*NET~31.0 database is encoded as a 75-dimensional profile of skills, knowledge, vocational interests and preparation level. Because O*NET provides only one profile per occupation, we simulate 91,000 noisy and incomplete student profiles and compare five classifiers under a protocol that includes evaluation on occupations never seen during training. Multinomial logistic regression generalizes best, reaching 60.9\% accuracy and 87.3\% top-3 accuracy over 22 career families (chance: 4.5\%), while z-scored cosine ranking places the exact occupation in the top five of 910 in 95.5\% of cases. A seven-step agent (profile analysis, career matching, target selection, gap analysis, curriculum planning, roadmap composition and rule-based critique with repair) turns these predictions into a validated, editable plan in about eight seconds. We also identify and correct a distribution shift between self-assessed proficiency and occupational importance ratings, and describe a reliability layer that keeps the system within free-tier inference limits through caching, a database-backed rate limiter and automatic model fallback.
+\end{abstract}
+
+\begin{IEEEkeywords}
+career guidance, supervised learning, O*NET, logistic regression, LLM agents, recommender systems, distribution shift, calibration
+\end{IEEEkeywords}
+
+%% ─────────────────────────────────────────────────────────────
+\section{Introduction}
+Choosing a career is one of the most consequential decisions a student makes, yet quality guidance is scarce. Professional counselling is expensive and unevenly available, and India's National Education Policy~2020 explicitly calls for stronger career guidance in higher education~\cite{nep2020}. In practice, students assemble plans from peers, videos and job posts. The resulting advice is generic (``learn data structures and build projects''), disconnected from what the student already knows, and does not specify order, effort or milestones. General-purpose LLM chatbots~\cite{brown2020} answer fluently but return a single unverifiable response that may be hallucinated~\cite{ji2023hallucination} and cannot be tracked or revised.
+
+The problem addressed in this work is therefore: \emph{given a student's interests and background, produce a multi-step roadmap (courses $\rightarrow$ skills $\rightarrow$ career) rather than a single generic answer}, grounded in an authoritative occupational dataset. We use O*NET~\cite{onet}, the U.S. Department of Labor's occupational database, which rates each occupation on hundreds of standardized descriptors.
+
+CareerCompass divides the work between techniques according to their strengths. An LLM reads unstructured text (CVs and profiles) and writes plans; a supervised model performs career matching, which must be consistent, fast and measurable; and deterministic code performs everything that must be exact, such as gap arithmetic, scoring and safety checks. The main contributions are:
+\begin{itemize}
+\item A 75-feature O*NET representation and a student-simulation procedure that yields 91,000 labelled profiles from 910 occupations.
+\item A comparison of five classifiers with an evaluation protocol that separates memorization from generalization through occupation-level group splitting, together with robustness, ranking and calibration analyses.
+\item The identification and correction of a distribution shift between student proficiency ratings and occupational importance ratings.
+\item A seven-step agentic roadmap pipeline with tool use, schema-validated outputs and a rule-based critic with automatic repair.
+\item A reliability layer (cache, shared rate limiter, per-user quotas and model fallback) that makes the system practical on free inference tiers, evaluated in a live deployment.
+\end{itemize}
+
+The remainder of the paper reviews related work (Section~II), describes the data (Section~III), the learning methodology (Section~IV) and the system and agents (Section~V), reports results (Section~VI), and discusses limitations and future work (Sections~VII--VIII).
+
+%% ─────────────────────────────────────────────────────────────
+\section{Related Work}
+\textbf{Vocational interests and career guidance.} Holland's RIASEC theory classifies people and work environments into Realistic, Investigative, Artistic, Social, Enterprising and Conventional types~\cite{holland1997}, and a meta-analysis of six decades of research found that interest--occupation fit predicts job performance and persistence~\cite{nye2012}. O*NET operationalizes this theory by attaching an interest profile, a preparation level (job zone) and skill and knowledge ratings to every occupation~\cite{onet}, organized by the Standard Occupational Classification~\cite{soc2018}.
+
+\textbf{Job and career recommendation.} Paparrizos et al.\ learned job transitions from employment histories~\cite{paparrizos2011}, and de Ruijt and Bhulai review content-based, collaborative and hybrid job recommenders~\cite{deruijt2021}. Most such systems recommend a job posting or title; few produce a structured learning path, and fewer evaluate how recommendations generalize to occupations absent from training.
+
+\textbf{LLM agents.} Chain-of-thought prompting~\cite{wei2022} and the ReAct pattern of interleaving reasoning with actions~\cite{yao2023react} enable LLMs to plan and call tools; Toolformer shows that models can learn when to use external tools~\cite{schick2023toolformer}. Reflexion~\cite{shinn2023reflexion} and Self-Refine~\cite{madaan2023selfrefine} use feedback to improve outputs, and Wang et al.\ survey LLM-based autonomous agents~\cite{wang2024survey}. Grounding generation in retrieved data reduces hallucination~\cite{lewis2020rag,ji2023hallucination}. Our agent follows these ideas but replaces free-form reasoning with typed tools, structured outputs and deterministic checks wherever correctness can be computed.
+
+\textbf{Learning methodology.} We build on standard classifiers~\cite{cox1958,cover1967,breiman2001,cortes1995,rumelhart1986} implemented in scikit-learn~\cite{pedregosa2011}, synthetic-sample generation~\cite{chawla2002smote}, the literature on data leakage~\cite{kaufman2012}, dataset shift~\cite{quinonero2009} and probability calibration~\cite{niculescu2005,guo2017calibration}.
+
+%% ─────────────────────────────────────────────────────────────
+\section{Dataset and Feature Engineering}
+\subsection{O*NET 31.0}
+We use eleven files of the O*NET~31.0 database~\cite{onet}: occupation titles and descriptions; essential and transferable skills; knowledge areas; interest profiles; job zones; core task statements; technologies; related occupations; education; and alternate job titles (used for search, e.g.\ ``Machine Learning Engineer'' $\rightarrow$ 15-1221.00). After an inner join and removal of occupations with missing ratings, 910 occupations remain.
+
+\subsection{Features and Labels}
+Each occupation becomes a 75-dimensional vector in $[0,1]$ (Table~\ref{tab:features}). Skill and knowledge \emph{importance} ratings $r\in[1,5]$ are scaled as $x=(r-1)/4$, interest ratings $r\in[1,7]$ as $x=(r-1)/6$, and the job zone $r\in[1,5]$ as $x=(r-1)/4$. Importance captures what an occupation is about and is used for matching; the separate O*NET \emph{level} scale (0--7) is retained for gap analysis (Section~V-B).
+
+The class label is the career \emph{family}, i.e.\ the SOC major group given by the first two digits of the O*NET-SOC code~\cite{soc2018}. Twenty-two families contain rated occupations. The classes are imbalanced, from 107 occupations (Production) to 7 (Legal).
+
+\begin{table}[t]
+\caption{The 75-Dimensional Occupation Feature Vector}
+\label{tab:features}
+\centering
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Group & Count & O*NET scale & Scaling \\
+\midrule
+Essential skills & 10 & Importance 1--5 & $(r-1)/4$ \\
+Transferable skills & 25 & Importance 1--5 & $(r-1)/4$ \\
+Knowledge areas & 33 & Importance 1--5 & $(r-1)/4$ \\
+RIASEC interests & 6 & Interest 1--7 & $(r-1)/6$ \\
+Job zone & 1 & Preparation 1--5 & $(r-1)/4$ \\
+\midrule
+\textbf{Total} & \textbf{75} & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%% ─────────────────────────────────────────────────────────────
+\section{Learning Methodology}
+Fig.~\ref{fig:mlpipe} summarizes the supervised-learning pipeline, implemented in Python with pandas, NumPy and scikit-learn~\cite{pedregosa2011}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=2.6mm]
+\node[code, text width=31mm] (a) {\textbf{O*NET 31.0}\\ 11 CSV files};
+\node[code, text width=31mm, below=of a] (b) {\textbf{Feature matrix}\\ 910 occupations $\times$ 75 features};
+\node[ml, text width=31mm, below=of b] (c) {\textbf{Student simulation}\\ 100 per occupation $\rightarrow$ 91,000};
+\node[ml, text width=31mm, below=of c] (d) {\textbf{Train 5 classifiers}\\ LR, $k$-NN, RF, SVM, MLP};
+\node[ml, text width=31mm, below=of d] (e) {\textbf{Evaluate}\\ seen / unseen / noise / ranking};
+\node[code, text width=31mm, below=of e] (f) {\textbf{Export}\\ model JSON (467 KB)};
+\node[box, text width=31mm, below=of f] (g) {\textbf{Runtime inference}\\ TypeScript, $\approx$6 ms};
+\foreach \u/\v in {a/b,b/c,c/d,d/e,e/f,f/g} \draw[arr] (\u) -- (\v);
+\node[font=\tiny, text=ink!70, align=left, right=2.5mm of c, text width=29mm] {noise $\sigma\!\sim\!U(0.04,0.22)$\\ hide $\rho\!\sim\!U(0,0.35)$\\ impute population mean};
+\node[font=\tiny, text=ink!70, align=left, right=2.5mm of e, text width=29mm] {group split by occupation;\\ top-$k$; temperature $T$};
+\node[font=\tiny, text=ink!70, align=left, right=2.5mm of g, text width=29mm] {impute $\rightarrow$ align $\rightarrow$ softmax $\rightarrow$ cosine rank};
+\end{tikzpicture}
+\caption{Supervised-learning pipeline from O*NET to in-app inference.}
+\label{fig:mlpipe}
+\end{figure}
+
+\subsection{Student Simulation}
+O*NET contains exactly one profile per occupation, whereas a student's self-description is noisy and incomplete. To learn a mapping that is robust to such input we generate, for each occupation vector $\mathbf{x}_o$, $N=100$ simulated students:
+\begin{equation}
+\mathbf{s} = \operatorname{clip}\!\big(\mathbf{m}\odot(\mathbf{x}_o + \sigma\boldsymbol{\epsilon}) + (\mathbf{1}-\mathbf{m})\odot\boldsymbol{\mu},\; 0,\;1\big),
+\label{eq:sim}
+\end{equation}
+where $\boldsymbol{\epsilon}\sim\mathcal{N}(\mathbf{0},\mathbf{I})$, $\sigma\sim U(0.04,0.22)$ is drawn per student, each mask entry $m_j\sim\mathrm{Bernoulli}(1-\rho)$ with $\rho\sim U(0,0.35)$, and $\boldsymbol{\mu}$ is the population mean. Hidden features are replaced by $\boldsymbol{\mu}$ because this is exactly how the deployed system imputes descriptors a student does not provide, so training and inference see the same kind of input. The result is 91,000 labelled samples, a form of synthetic oversampling~\cite{chawla2002smote}.
+
+\subsection{Classifiers}
+We compare five models~\cite{hastie2009} with a fixed seed (42): (i) multinomial logistic regression~\cite{cox1958} ($C{=}1$, balanced class weights); (ii) $k$-nearest neighbours~\cite{cover1967} ($k{=}25$, cosine distance, distance weighting); (iii) a random forest~\cite{breiman2001} (250 trees, balanced subsampling); (iv) a linear support vector machine~\cite{cortes1995} ($C{=}0.5$, balanced); and (v) a multilayer perceptron~\cite{rumelhart1986} with hidden layers of 128 and 64 units trained with Adam~\cite{kingma2015adam} and early stopping. All models except the forest use standardized inputs.
+
+\subsection{Evaluation Protocol}
+In a random split, the 100 simulated copies of an occupation fall on both sides, so a test sample has near-duplicates in training; a model can score highly by memorizing occupation identity, a form of leakage~\cite{kaufman2012}. We therefore run four experiments: \textbf{(A)} an 80/20 split stratified by family; \textbf{(B)} a group split in which 20\% of \emph{occupations} are held out entirely; \textbf{(C)} robustness of the deployed model on fresh students with fixed noise $\sigma\in\{0.02,\dots,0.35\}$ and 15\% hidden features; and \textbf{(D)} ranking of all 910 occupations for 6,000 test students, measuring whether the true occupation appears in the top~1, 5 or 10. We report accuracy, macro-averaged $F_1$, which weights small families equally~\cite{sokolova2009}, and top-3 accuracy, which reflects the ranked list shown to users.
+
+\subsection{Probabilities, Calibration and Ranking}
+Logistic regression gives family probabilities
+\begin{equation}
+P(k\mid\mathbf{s}) = \frac{\exp\!\big((\mathbf{w}_k^{\top}\tilde{\mathbf{s}}+b_k)/T\big)}{\sum_{j}\exp\!\big((\mathbf{w}_j^{\top}\tilde{\mathbf{s}}+b_j)/T\big)},
+\end{equation}
+where $\tilde{\mathbf{s}}$ is the standardized input and $T$ a temperature fitted by minimizing log-loss on held-out occupations~\cite{guo2017calibration,niculescu2005}. Individual occupations are ranked by cosine similarity~\cite{manning2008} between z-scored, unit-normalized vectors, $\cos(\mathbf{s},\mathbf{o})=\hat{z}(\mathbf{s})^{\top}\hat{z}(\mathbf{o})$, optionally mixed with the family probability:
+\begin{equation}
+\begin{split}
+\mathrm{score}(o)={}&\alpha\cos(\mathbf{s},\mathbf{o})+(1-\alpha)\,P(f(o)\mid\mathbf{s})\\
+&-\lambda\max(0,\,J_o-J^{*}),
+\end{split}
+\label{eq:score}
+\end{equation}
+where $f(o)$ is the family of $o$, $J_o$ its job zone, $J^{*}$ the preparation level the student is heading for (derived from degree and stated path) and $\lambda=0.08$ a small penalty. Both $\alpha$ and $T$ are selected on held-out data.
+
+\subsection{Distribution Alignment}
+At run time, an LLM rates a student's \emph{proficiency} on each skill and knowledge descriptor (Section~V-B). Students mostly receive ratings of 0--3 out of 5, whereas occupational features are \emph{importance} ratings with a different mean and spread---a covariate shift between training and deployment~\cite{quinonero2009}. We keep the student's relative profile and re-express it on each feature's occupational scale:
+\begin{equation}
+x'_i=\operatorname{clip}\!\Big(\mu_i+\sigma_i\,\frac{x_i-m_s}{d_s},\;0,\;1\Big),
+\label{eq:align}
+\end{equation}
+where $m_s$ and $d_s$ are the mean and standard deviation of the student's own skill ratings and $\mu_i,\sigma_i$ are the occupational statistics of feature $i$. Interests and job zone are already on the occupational scale and are not transformed.
+
+%% ─────────────────────────────────────────────────────────────
+\section{System Architecture and Agentic Pipeline}
+\subsection{Architecture and Workflow}
+CareerCompass is a single Next.js application~\cite{nextjs} deployed on Vercel (Mumbai region), backed by Supabase Postgres with row-level security~\cite{postgresrls} (Fig.~\ref{fig:arch}). The trained model is exported as JSON and evaluated inside the server in about 6\,ms, so no separate Python service is required. Language tasks use open models served by Groq, whose tensor-streaming hardware provides low-latency inference~\cite{abts2020tsp}: GPT-OSS~120B and 20B~\cite{openai2025gptoss}, a Qwen~3 family vision model for scanned CVs~\cite{yang2025qwen3}, and Whisper for spoken interview answers~\cite{radford2023whisper}. Fig.~\ref{fig:workflow} shows the end-to-end student workflow.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[node distance=3mm, box/.append style={font=\footnotesize}]
+% client
+\node[box, text width=30mm, minimum height=19mm] (client) {\textbf{Browser (client)}\\[1pt] React 19 UI\\ pdf.js CV text extraction\\ scanned pages $\rightarrow$ images\\ voice recording\\ roadmap editor};
+% server group
+\node[box, text width=36mm, right=9mm of client, yshift=9mm] (api) {\textbf{API routes (22)}\\ auth, quotas, zod validation,\\ NDJSON streaming};
+\node[llm, text width=36mm, right=3mm of api] (agents) {\textbf{Agents}\\ analyst, planner, composer,\\ critic, reviser, interviewer,\\ mentor, company scout};
+\node[ml, text width=36mm, below=3mm of api] (matcher) {\textbf{Career matcher (ML)}\\ logistic regression +\\ cosine ranking (JSON)};
+\node[code, text width=36mm, below=3mm of agents] (layer) {\textbf{Groq reliability layer}\\ cache $\cdot$ rate limiter $\cdot$\\ model fallback};
+\node[code, text width=75mm, below=3mm of $(matcher.south)!0.5!(layer.south)$] (onet) {\textbf{O*NET 31.0 catalogue}: 910 occupations --- skills, knowledge, interests, job zones, tasks, technologies, related careers, alternate titles};
+\begin{scope}[on background layer]
+\node[grp, fit=(api)(agents)(matcher)(layer)(onet), label={[font=\scriptsize\bfseries, text=ink!70]above:Next.js server on Vercel (Mumbai region)}] (srv) {};
+\end{scope}
+% external
+\node[llm, text width=33mm, right=9mm of agents, yshift=-1mm] (groq) {\textbf{Groq API}\\ GPT-OSS 120B (reasoning)\\ GPT-OSS 20B (fast)\\ Qwen 3.8 (vision OCR)\\ Whisper (speech)};
+\node[ml, text width=33mm, below=4mm of groq] (db) {\textbf{Supabase}\\ Postgres + row-level security\\ auth, profiles, roadmaps,\\ cache, limiter, quotas};
+% offline
+\node[code, text width=30mm, below=6mm of client] (py) {\textbf{Offline ML (Python)}\\ download O*NET\\ build 75 features\\ train + evaluate 5 models\\ export model JSON};
+\draw[arr] (client.east) -- ++(4.5mm,0) |- (api.west);
+\draw[arr] (py.east) -- ++(4.5mm,0) |- (matcher.west);
+\draw[arr] (agents.east) -- (groq.west |- agents.east);
+\draw[arr] (layer.east) -- ++(4mm,0) |- (groq.south west);
+\draw[arr] (srv.east |- db.west) -- (db.west);
+\end{tikzpicture}
+\caption{System architecture. Orange: LLM components; green: learned model and data; grey: deterministic code.}
+\label{fig:arch}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=2.4mm]
+\node[term] (s1) {Sign up (Supabase Auth)};
+\node[box, text width=48mm, below=of s1] (s2) {\textbf{Onboarding}: CV upload (text or OCR) or form,\\ skills, goals, 12-item RIASEC quiz};
+\node[llm, text width=48mm, below=of s2] (s3) {\textbf{Profile Analyst} (LLM): 68 ratings $\rightarrow$ 75-d vector};
+\node[ml, text width=48mm, below=of s3] (s4) {\textbf{Career Matcher} (ML): rank 910 occupations};
+\node[llm, text width=48mm, below=of s4] (s5) {\textbf{Roadmap agent}: courses $\rightarrow$ skills $\rightarrow$ career};
+\node[box, text width=14.5mm, below=4mm of s5, xshift=-17.5mm] (p) {Practice\\(MCQs)};
+\node[box, text width=14.5mm, below=4mm of s5] (i) {Mock\\interviews};
+\node[box, text width=14.5mm, below=4mm of s5, xshift=17.5mm] (m) {Mentor\\(tools)};
+\node[ml, text width=48mm, below=4mm of i] (d) {\textbf{Dashboard}: readiness score, XP, next actions};
+\foreach \u/\v in {s1/s2,s2/s3,s3/s4,s4/s5} \draw[arr] (\u) -- (\v);
+\foreach \x in {p,i,m} {\draw[arr] (s5.south) -- (\x.north); \draw[arr] (\x.south) -- (d.north -| \x.south);}
+\draw[arr, dashed, amber] (d.east) -- ++(4mm,0) |- node[pos=0.25, right, font=\tiny, text=amber, align=left]{feed-\\back} (s5.east);
+\end{tikzpicture}
+\caption{End-to-end student workflow with the feedback loop.}
+\label{fig:workflow}
+\end{figure}
+
+\subsection{The Seven-Step Roadmap Agent}
+The roadmap is produced by a pipeline of specialists (Fig.~\ref{fig:agent}), each of which reports its status, model, latency and token use to the browser as it runs; the full trace is stored with the roadmap.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[node distance=2.2mm]
+\tikzset{st/.style={text width=19.5mm, minimum height=15mm}}
+\node[llm, st] (a1) {\textbf{1. Profile Analyst}\\[1pt] rates 68 O*NET\\ descriptors 0--5};
+\node[ml, st, right=of a1] (a2) {\textbf{2. Career Matcher}\\[1pt] trained model\\ scores 910 careers};
+\node[code, st, right=of a2] (a3) {\textbf{3. Navigator}\\[1pt] title search +\\ similarity tie-break};
+\node[code, st, right=of a3] (a4) {\textbf{4. Gap Analyzer}\\[1pt] level vs.\ O*NET\\ requirement};
+\node[llm, st, right=of a4] (a5) {\textbf{5. Curriculum Planner}\\[1pt] courses, skills,\\ projects per gap};
+\node[llm, st, right=of a5] (a6) {\textbf{6. Roadmap Composer}\\[1pt] phases and\\ milestones};
+\node[code, st, right=of a6] (a7) {\textbf{7. Critic}\\[1pt] 5 rule checks +\\ LLM repair};
+\foreach \u/\v in {a1/a2,a2/a3,a3/a4,a4/a5,a5/a6,a6/a7} \draw[arr] (\u) -- (\v);
+\foreach \n/\t in {a1/LLM,a2/ML MODEL,a3/CODE + ML,a4/O*NET RULES,a5/LLM,a6/LLM,a7/RULES + LLM} \node[lbl, above=0.5mm of \n] {\t};
+\node[box, text width=170mm, below=5mm of $(a1.south)!0.5!(a7.south)$, fill=greysoft] (out) {\textbf{Output}: a graph of course/project nodes $\rightarrow$ skill nodes $\rightarrow$ career node, organized in 3--5 phases with milestones, O*NET skill gaps, critic checks and a week-by-week timeline. Every step is streamed (NDJSON) and saved as a trace.};
+\draw[arr] (a7.south) -- (out.north -| a7.south);
+\draw[arr, dashed, amber] (a7.north) ++(3mm,0) -- ++(0,6.5mm) -| node[pos=0.25, above, font=\tiny, text=amber]{uncovered gap $\rightarrow$ add 1--3 courses and re-check} ($(a6.north)+(3mm,0)$);
+\end{tikzpicture}
+\caption{The seven-step roadmap agent and its output.}
+\label{fig:agent}
+\end{figure*}
+
+\textbf{Profile Analyst (LLM).} The model reads a textual profile and rates the student 0--5 on the 68 skill and knowledge descriptors, combining evidence of ability and stated interest; it is instructed that most student ratings lie between 0 and 3. RIASEC scores come deterministically from a 12-item interest quiz (two items per type, averaged and scaled to $[0,1]$) and the target job zone from the degree. \textbf{Career Matcher (ML)} applies (\ref{eq:align}) and (\ref{eq:score}). \textbf{Navigator} selects the target: an explicit choice, else a typed role matched against O*NET titles and alternate titles, with near-ties broken by the student's model similarity, else the top match. \textbf{Gap Analyzer} compares the student's rating $c_i$ with the O*NET required level $\ell_i$ of each of the target's ten most important requirements with importance $w_i$:
+\begin{equation}
+\begin{split}
+g_i&=\max(0,\,\ell_i-c_i)\,(0.5+w_i),\\
+\mathrm{Cov}&=\frac{\sum_i\min(c_i,\ell_i)\,(0.5+w_i)}{\sum_i\ell_i\,(0.5+w_i)}.
+\end{split}
+\end{equation}
+\textbf{Curriculum Planner (LLM)} receives the gaps (with identifiers), missing technologies and the weekly time budget and returns 5--10 ordered courses, 5--9 skills and 2--3 portfolio projects. To prevent fabricated links, the model writes only search queries that code converts into NPTEL, Coursera and YouTube search URLs. \textbf{Roadmap Composer (LLM)} sequences items into 3--5 phases with checkable milestones, respecting prerequisites, after which code builds the graph and timeline. \textbf{Critic} verifies five rules---every major gap covered, total weeks within the time available, at least one project, every skill built by some item, and real search links---and, if gaps remain, asks a fast model for 1--3 additional courses and re-checks, in the spirit of self-refinement~\cite{madaan2023selfrefine,shinn2023reflexion}. Every LLM output is validated against a schema; invalid output is rejected and retried on the next model.
+
+\subsection{Supporting Agents}
+A \textbf{Reviser} converts plain-language requests (``I already know Python, make it four months'') into typed edit operations (add, remove, update, move, set hours, scale weeks) that code applies after a preview, never deleting completed items and saving every version. A \textbf{Question Setter} generates validated multiple-choice questions into a shared bank (options shuffled server-side, grading on the server), a \textbf{CV Extractor} parses text or, for scanned CVs, images, removing contact details before and after the model call, an adaptive \textbf{Interviewer} privately scores each answer and decides whether to probe, continue or close, and a \textbf{Mentor} follows a plan--act--answer loop over five local tools (Fig.~\ref{fig:mentor}), similar to ReAct~\cite{yao2023react}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=3mm]
+\node[term] (q) {Question};
+\node[llm, text width=15mm, right=of q] (pl) {\textbf{Plan}\\ GPT-OSS 20B\\ picks 0--3 tools};
+\node[code, text width=20mm, right=of pl, minimum height=17mm] (tools) {\textbf{Act} (local tools)\\[1pt] O*NET career info\\ career search\\ ML career matches\\ my progress\\ my roadmap};
+\node[llm, text width=15mm, right=of tools] (ans) {\textbf{Answer}\\ GPT-OSS 120B\\ streamed};
+\draw[arr] (q) -- (pl); \draw[arr] (pl) -- (tools); \draw[arr] (tools) -- (ans);
+\end{tikzpicture}
+\caption{Mentor agent: plan, act with grounded tools, then answer.}
+\label{fig:mentor}
+\end{figure}
+
+\subsection{Reliability Layer}
+Free inference tiers impose per-model limits (here 30 requests/min, 1,000 requests/day, 8,000 tokens/min and 200,000 tokens/day). Because serverless instances share no memory, a Postgres function reserves capacity atomically by locking per-model minute and day counters and returns the wait time when a limit would be exceeded. Each call follows Fig.~\ref{fig:reliab}: a SHA-256-keyed cache (one day to one week by task), capacity reservation, the model call, settlement of actual token use, schema validation and fallback along a tier-specific chain (reasoning: 120B $\rightarrow$ Qwen $\rightarrow$ 20B). A provider 429 response places the model on a shared cooldown. Per-user hourly quotas, which fail closed, prevent one user from exhausting the shared budget.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=2.6mm]
+\node[term] (start) {AI request};
+\node[dec, below=of start] (hit) {cache\\hit?};
+\node[code, below=of hit, text width=30mm] (next) {next model in tier chain};
+\node[dec, below=of next] (res) {capacity\\reserved?};
+\node[llm, below=of res, text width=30mm] (call) {call Groq; settle tokens};
+\node[dec, below=of call] (ok) {valid\\output?};
+\node[term, below=of ok] (done) {cache and return};
+\node[term, right=7mm of hit, fill=greysoft] (ret) {return (0 tokens)};
+\node[dec, left=4mm of res] (more) {models\\left?};
+\node[term, below=11mm of more, fill=ambersoft, align=center] (busy) {busy:\\ retry after $t$};
+\draw[arr] (start) -- (hit);
+\draw[arr] (hit) -- node[above, font=\tiny]{yes} (ret);
+\draw[arr] (hit) -- node[right, font=\tiny]{no} (next);
+\draw[arr] (next) -- (res);
+\draw[arr] (res) -- node[right, font=\tiny]{yes} (call);
+\draw[arr] (call) -- (ok);
+\draw[arr] (ok) -- node[right, font=\tiny]{yes} (done);
+\draw[arr] (res) -- node[above, font=\tiny]{no} (more);
+\draw[arr] (ok.east) -- node[above, font=\tiny, pos=0.3]{no / 429} ++(9mm,0) |- (next.east);
+\draw[arr] (more) |- node[left, font=\tiny, pos=0.25]{yes} (next.west);
+\draw[arr] (more) -- node[left, font=\tiny]{no} (busy);
+\end{tikzpicture}
+\caption{Per-call reliability flow: cache, shared rate limiter, validation and model fallback.}
+\label{fig:reliab}
+\end{figure}
+
+\subsection{Readiness Score}
+Progress is summarized by an explainable readiness score
+\begin{equation}
+R=0.55\,\mathrm{Cov}+0.15\,A_{p}+0.15\,A_{i}+0.15\,P_{r},
+\end{equation}
+where $\mathrm{Cov}$ is O*NET skill coverage for the target (with each completed roadmap item adding $0.12$ to the skills it builds), $A_p$ practice accuracy, $A_i$ the mean of the last five interview scores and $P_r$ roadmap completion weighted by duration.
+
+%% ─────────────────────────────────────────────────────────────
+\section{Results}
+\subsection{Classification}
+Table~\ref{tab:cls} and Fig.~\ref{fig:bars} report family classification. On the stratified split (A), $k$-NN is clearly best (90.6\% accuracy), but this advantage comes from near-duplicate copies of the test occupation in training: on unseen occupations (B) it falls to 58.0\%, the lowest of the five. Logistic regression is best on every metric in experiment~B, with 60.9\% accuracy and 87.3\% top-3 accuracy, about 13 times chance (4.5\%) for 22 classes. The MLP, despite 83.5\% on split~A, does not generalize better than the linear model. We therefore deploy logistic regression, which is also small (22$\times$75 weights), fast and interpretable. Most residual errors occur between related families, for example healthcare practitioners and healthcare support.
+
+\begin{table}[t]
+\caption{Career-Family Classification (\%): Seen (A) vs.\ Unseen (B) Occupations}
+\label{tab:cls}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{3}{c}{A: stratified split} & \multicolumn{3}{c}{B: unseen occupations}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Model & Acc. & Macro-$F_1$ & Top-3 & Acc. & Macro-$F_1$ & Top-3\\
+\midrule
+Logistic reg. & 70.9 & 67.4 & 92.8 & \textbf{60.9} & \textbf{53.5} & \textbf{87.3}\\
+$k$-NN & \textbf{90.6} & \textbf{89.8} & \textbf{98.5} & 58.0 & 50.1 & 82.6\\
+Random forest & 78.3 & 75.1 & 96.0 & 60.6 & 52.8 & 86.7\\
+Linear SVM & 70.3 & 65.8 & 91.3 & 60.1 & 52.3 & 85.2\\
+MLP (128-64) & 83.5 & 81.3 & 97.3 & 59.6 & 52.0 & 85.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=44mm,
+  ybar, bar width=7pt, ymin=0, ymax=100,
+  symbolic x coords={LR,kNN,RF,SVM,MLP},
+  xticklabels={Logistic,$k$-NN,RF,SVM,MLP}, xtick=data,
+  ylabel={\%}, ylabel style={font=\scriptsize}, tick label style={font=\scriptsize},
+  nodes near coords, nodes near coords style={font=\tiny, rotate=90, anchor=west},
+  legend style={font=\scriptsize, at={(0.5,1.03)}, anchor=south, legend columns=2, draw=none},
+  enlarge x limits=0.15, axis lines*=left, ymajorgrids, grid style={ink!12},
+]
+\addplot[fill=teal, draw=none] coordinates {(LR,60.9) (kNN,58.0) (RF,60.6) (SVM,60.1) (MLP,59.6)};
+\addplot[fill=amber, draw=none] coordinates {(LR,87.3) (kNN,82.6) (RF,86.7) (SVM,85.2) (MLP,85.6)};
+\legend{Accuracy, Top-3 accuracy}
+\end{axis}
+\end{tikzpicture}
+\caption{Family prediction on occupations unseen during training (experiment B).}
+\label{fig:bars}
+\end{figure}
+
+\subsection{Robustness and Calibration}
+Fig.~\ref{fig:robust} shows that accuracy degrades smoothly rather than abruptly as input noise grows: from 82.0\% to 42.3\% (top-3: 97.6\% to 72.7\%) as $\sigma$ rises from 0.02 to 0.35, beyond the training range of 0.22. Temperature search over $T\in[0.5,5]$ selected $T=1.0$ (log-loss 0.880), indicating that the class-balanced logistic regression was already well calibrated~\cite{guo2017calibration}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=40mm, ymin=30, ymax=100,
+  xlabel={input noise $\sigma$}, ylabel={\%},
+  label style={font=\scriptsize}, tick label style={font=\scriptsize},
+  xtick={0.02,0.08,0.15,0.25,0.35}, xticklabels={0.02,0.08,0.15,0.25,0.35}, scaled x ticks=false,
+  legend style={font=\scriptsize, at={(0.03,0.05)}, anchor=south west, draw=none, fill=none},
+  axis lines*=left, ymajorgrids, grid style={ink!12},
+]
+\addplot[teal, thick, mark=*, mark size=1.4pt] coordinates {(0.02,82.0) (0.08,78.5) (0.15,70.6) (0.25,56.0) (0.35,42.3)};
+\addplot[amber, thick, mark=square*, mark size=1.4pt] coordinates {(0.02,97.6) (0.08,96.6) (0.15,93.3) (0.25,84.6) (0.35,72.7)};
+\legend{Accuracy, Top-3 accuracy}
+\end{axis}
+\end{tikzpicture}
+\caption{Robustness of the deployed logistic regression to noisy input.}
+\label{fig:robust}
+\end{figure}
+
+\subsection{Occupation Ranking and Distribution Alignment}
+Table~\ref{tab:rank} compares ranking variants of (\ref{eq:score}). Pure cosine similarity ($\alpha=1$) places the exact occupation first in 84.2\% of cases and within the top five of 910 in 95.5\%; mixing in family probabilities lowers all metrics, so $\alpha=1$ is deployed while family probabilities are still reported to the student and the agents. Table~\ref{tab:shift} shows the effect of (\ref{eq:align}) on a hand-built computer-science and mathematics profile: without alignment the top match was \emph{Landscaping and Groundskeeping Workers}; with alignment the top five are analytical occupations led by \emph{Data Scientists}.
+
+\begin{table}[t]
+\caption{Exact-Occupation Ranking Among 910 Occupations (\%)}
+\label{tab:rank}
+\centering
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Method & Top-1 & Top-5 & Top-10\\
+\midrule
+Cosine only ($\alpha=1.0$, deployed) & \textbf{84.2} & \textbf{95.5} & \textbf{97.8}\\
+Hybrid $\alpha=0.85$ & 78.5 & 91.7 & 95.7\\
+Hybrid $\alpha=0.70$ & 72.1 & 84.2 & 88.5\\
+Hybrid $\alpha=0.55$ & 68.4 & 78.0 & 82.2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Top Matches for a CS/Mathematics Profile Before and After Alignment}
+\label{tab:shift}
+\centering
+\footnotesize
+\begin{tabular}{@{}c >{\raggedright\arraybackslash}p{36mm} >{\raggedright\arraybackslash}p{30mm}@{}}
+\toprule
+Rank & Before alignment & After alignment\\
+\midrule
+1 & Landscaping \& Groundskeeping Workers & Data Scientists (87\%)\\
+2 & Data Scientists & Statisticians (84\%)\\
+3 & Pressers, Textile \& Garment & Biostatisticians (81\%)\\
+4 & Packers and Packagers, Hand & Mathematicians (81\%)\\
+5 & Slaughterers and Meat Packers & Operations Res.\ Analysts (80\%)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{System Evaluation}
+Three roadmaps were generated end-to-end by the live agent for deliberately different students: a computer-science student was routed to \emph{Data Scientists} (7 courses, 10 skills, 2 projects, 25 weeks); an undecided electronics student with no stated target was assigned \emph{Computer Hardware Engineers} by the model (10 courses, 40 weeks); and a business student who typed ``UX Designer'' reached \emph{Web and Digital Interface Designers} through O*NET alternate titles (26 weeks). Table~\ref{tab:lat} lists measured latencies. During the third generation the primary model exhausted its per-minute token budget, and the limiter transparently routed steps to the fallback models without error. Ten unit tests and ten end-to-end test cases, including cross-user access attempts blocked by row-level security and forced model exhaustion, all passed; testing uncovered and fixed six defects, including the distribution shift above, a search defect that mapped ``Machine Learning Engineer'' to agricultural engineering, and generated questions whose correct option was predominantly in the same position. At list prices, the projected inference cost for 1,000 active students (about 200 million tokens per month) is roughly US\$57 per month on GPT-OSS~120B.
+
+\begin{table}[t]
+\caption{Measured Latency of Agent Operations (Live Deployment)}
+\label{tab:lat}
+\centering
+\footnotesize
+\begin{tabular}{@{}lc@{}}
+\toprule
+Operation & Time\\
+\midrule
+CV extraction (text CV) & $\approx$3.3 s\\
+Profile analysis + career matching & $\approx$2.6 s\\
+Career-model inference alone & $\approx$6 ms\\
+Full seven-step roadmap & 7.5--9 s\\
+Generate and store 5 practice questions & $\approx$6.8 s\\
+Mentor answer with tools (complete) & $\approx$5.6 s\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%% ─────────────────────────────────────────────────────────────
+\section{Discussion and Limitations}
+The results support the hybrid design. Matching by a small supervised model is reproducible and measurable, and the gap between experiments A and B shows why occupation-level splitting is essential when training data are augmented copies of a few prototypes~\cite{kaufman2012}. Restricting the LLM to translation and planning, while code performs arithmetic and verification, keeps every recommendation traceable to O*NET data, a trained model or a logged agent step.
+
+Several limitations remain. First, the model is trained on simulated rather than real student data and has not yet been validated against career outcomes. Second, O*NET describes the U.S. labour market; most skills transfer, but titles and preparation paths differ in India. Third, the student vector relies on self-reported information interpreted by an LLM, which can be optimistic. Fourth, free-tier limits cap the number of roadmaps that can be generated simultaneously.
+
+%% ─────────────────────────────────────────────────────────────
+\section{Conclusion and Future Work}
+We presented CareerCompass, a system that turns a student's background and interests into a validated, editable courses-to-skills-to-career roadmap by combining a supervised career model trained on O*NET with a seven-step agentic pipeline. Logistic regression generalized best to unseen occupations (87.3\% top-3 family accuracy), cosine ranking retrieved the exact occupation within the top five in 95.5\% of cases, and a simple distribution-alignment step corrected a substantial shift between training and deployment inputs. Future work will collect consented outcome data to fine-tune and validate the matcher, map O*NET to India's National Classification of Occupations~\cite{nco2015}, connect live job and internship listings to roadmap progress, and add regional-language support.
+
+\section*{Acknowledgment}
+The authors thank the faculty of the School of Computer Science and Engineering, Lovely Professional University, for their guidance, and the National Center for O*NET Development for making the O*NET database openly available.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
